@@ -1,0 +1,16 @@
+.env
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+*.py[cod]
+# Private uploaded documents
+backend/storage/
+
+# Python generated files
+*.log
+
+# Environment and secrets
+.env
+.env.*
+!.env.example

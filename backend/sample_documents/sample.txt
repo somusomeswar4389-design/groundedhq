@@ -1,0 +1,1 @@
+GroundedHQ is an Enterprise AI Knowledge Intelligence Platform. It uses Retrieval-Augmented Generation to answer questions using company documents.
