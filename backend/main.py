@@ -1,16 +1,17 @@
+
 from fastapi import FastAPI
 
 from app.api.routes.documents import router as documents_router
+from app.api.routes.auth import router as auth_router
 
 
 app = FastAPI(
     title="GroundedHQ",
     description="GroundedHQ AI Knowledge Intelligence Platform",
-    version="0.1.0",
+    version="0.1.0"
 )
 
-
-# Register the document upload routes.
+app.include_router(auth_router)
 app.include_router(documents_router)
 
 
@@ -25,6 +26,4 @@ def home():
 
 @app.get("/health")
 def health():
-    return {
-        "status": "healthy"
-    }
+    return {"status": "healthy"}
