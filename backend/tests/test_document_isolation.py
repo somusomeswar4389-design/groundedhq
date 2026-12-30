@@ -146,3 +146,59 @@ def test_admin_can_access_admin_endpoint():
     )
 
     assert response.status_code == 200
+
+def test_same_tenant_can_access_document():
+    token, document_ids = get_test_user_and_document_ids(
+        "somu.admin@groundedhq.local"
+    )
+
+    document_id = min(document_ids)
+
+    response = client.get(
+        f"/documents/{document_id}",
+        headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["document_id"] == document_id
+    assert "file_path" not in response.json()
+    assert "file_hash" not in response.json()
+
+
+def test_cross_tenant_document_access_returns_404():
+    token, _ = get_test_user_and_document_ids(
+        "test.employee@groundedhq.local"
+    )
+
+    _, tenant1_document_ids = get_test_user_and_document_ids(
+        "somu.admin@groundedhq.local"
+    )
+
+    document_id = min(tenant1_document_ids)
+
+    response = client.get(
+        f"/documents/{document_id}",
+        headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Document not found."
+
+
+def test_nonexistent_document_returns_404():
+    token, _ = get_test_user_and_document_ids(
+        "somu.admin@groundedhq.local"
+    )
+
+    response = client.get(
+        "/documents/999999999",
+        headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code == 404
+
+
+def test_document_detail_requires_authentication():
+    response = client.get("/documents/1")
+
+    assert response.status_code == 401

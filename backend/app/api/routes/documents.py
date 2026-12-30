@@ -158,3 +158,30 @@ def list_documents(
             for document in documents
         ]
     }
+
+@router.get("/{document_id}")
+def get_document(
+    document_id: int,
+    current_user=Depends(require_employee_access),
+    db: Session = Depends(get_db)
+):
+    document = db.execute(
+        select(Document).where(
+            Document.id == document_id,
+            Document.tenant_id == current_user.tenant_id
+        )
+    ).scalar_one_or_none()
+
+    if document is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Document not found."
+        )
+
+    return {
+        "document_id": document.id,
+        "filename": document.filename,
+        "file_type": document.file_type,
+        "status": document.status,
+        "created_at": document.created_at
+    }
