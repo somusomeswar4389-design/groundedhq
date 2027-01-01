@@ -1,6 +1,6 @@
 import tempfile
+import logging
 from pathlib import Path
-
 from fastapi import (
     APIRouter,
     UploadFile,
@@ -11,7 +11,10 @@ from fastapi import (
 from starlette.concurrency import run_in_threadpool
 
 from app.services.ingestion_service import ingest_document
-from app.core.permissions import require_employee_access
+from app.core.permissions import (
+    require_employee_access,
+    require_manager_or_admin
+)
 from sqlalchemy import select, desc
 from sqlalchemy.orm import Session
 from app.database.dependencies import get_db
@@ -23,6 +26,13 @@ router = APIRouter(
     tags=["Documents"]
 )
 
+logger = logging.getLogger(__name__)
+
+STORAGE_ROOT = (
+    Path(__file__).resolve().parents[3]
+    / "storage"
+    / "documents"
+)
 
 MAX_FILE_SIZE = 10 * 1024 * 1024
 
@@ -184,4 +194,77 @@ def get_document(
         "file_type": document.file_type,
         "status": document.status,
         "created_at": document.created_at
+    }
+
+@router.delete("/{document_id}")
+def delete_document(
+    document_id: int,
+    current_user=Depends(require_manager_or_admin),
+    db: Session = Depends(get_db)
+):
+    # 1. Find the document within the user's tenant.
+    document = db.execute(
+        select(Document).where(
+            Document.id == document_id,
+            Document.tenant_id == current_user.tenant_id
+        )
+    ).scalar_one_or_none()
+
+    if document is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Document not found."
+        )
+
+    # 2. Validate the physical file path.
+    file_path = Path(document.file_path).resolve()
+
+    tenant_storage = (
+        STORAGE_ROOT / str(current_user.tenant_id)
+    ).resolve()
+
+    if (
+        file_path.parent != tenant_storage
+        or not file_path.is_relative_to(tenant_storage)
+    ):
+        logger.error(
+            "Unsafe document path detected. Document ID: %s",
+            document_id
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Document storage path validation failed."
+        )
+
+    # 3. Delete the database record.
+    try:
+        db.delete(document)
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        logger.exception(
+            "Database deletion failed for document ID: %s",
+            document_id
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Document could not be deleted."
+        )
+
+    # 4. Delete the physical file after database commit.
+    try:
+        file_path.unlink(missing_ok=True)
+
+    except OSError:
+        logger.exception(
+            "Physical file cleanup failed for document ID: %s. "
+            "Orphaned file: %s",
+            document_id,
+            file_path
+        )
+
+    return {
+        "message": "Document deleted successfully.",
+        "document_id": document_id
     }

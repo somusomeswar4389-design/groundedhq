@@ -1,12 +1,18 @@
+import uuid
 from pathlib import Path
 from app.api.routes import documents as document_routes
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, func
+from app.database.models import (
+    User,
+    Document,
+    DocumentChunk
+)
 
 from main import app
 from app.core.security import create_access_token
 from app.database.connection import SessionLocal
-from app.database.models import User, Document
+
 
 
 client = TestClient(app)
@@ -202,3 +208,88 @@ def test_document_detail_requires_authentication():
     response = client.get("/documents/1")
 
     assert response.status_code == 401
+
+def test_document_deletion_requires_authentication():
+    response = client.delete("/documents/1")
+    assert response.status_code == 401
+
+
+def test_employee_cannot_delete_document():
+    token, _ = get_test_user_and_document_ids(
+        "test.employee@groundedhq.local"
+    )
+
+    response = client.delete(
+        "/documents/1",
+        headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code == 403
+
+def test_admin_can_delete_temporary_document():
+    token, _ = get_test_user_and_document_ids(
+        "somu.admin@groundedhq.local"
+    )
+
+    with SessionLocal() as db:
+        admin = db.execute(
+            select(User).where(
+                User.email == "somu.admin@groundedhq.local"
+            )
+        ).scalar_one()
+
+        tenant_storage = (
+            document_routes.STORAGE_ROOT / str(admin.tenant_id)
+        )
+        tenant_storage.mkdir(parents=True, exist_ok=True)
+        test_filename = f"deletion_test_{uuid.uuid4().hex}.txt"
+        test_file = tenant_storage / test_filename
+        test_file.write_text(
+            "Temporary document for deletion testing.",
+            encoding="utf-8"
+        )
+
+        test_document = Document(
+            tenant_id=admin.tenant_id,
+            uploaded_by=admin.id,
+            filename=test_filename,
+            file_type=".txt",
+            file_path=str(test_file),
+            file_hash=uuid.uuid4().hex,
+            status="completed"
+        )
+
+        db.add(test_document)
+        db.flush()
+
+        document_id = test_document.id
+
+        test_chunk = DocumentChunk(
+            document_id=document_id,
+            chunk_index=0,
+            content="Temporary test chunk."
+        )
+
+        db.add(test_chunk)
+        db.commit()
+
+    response = client.delete(
+        f"/documents/{document_id}",
+        headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code == 200
+
+    with SessionLocal() as db:
+        deleted_document = db.get(Document, document_id)
+
+        remaining_chunks = db.execute(
+            select(func.count(DocumentChunk.id)).where(
+                DocumentChunk.document_id == document_id
+            )
+        ).scalar_one()
+
+        assert deleted_document is None
+        assert remaining_chunks == 0
+
+    assert not test_file.exists()
